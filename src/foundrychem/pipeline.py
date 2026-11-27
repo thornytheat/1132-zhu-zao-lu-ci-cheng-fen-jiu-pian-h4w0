@@ -8,6 +8,7 @@ from .chemistry_residuals import service as prediction
 from .alloy_tolerance import service as limits
 from .charge_correction import service as dosing
 from .heat_release import service as finishing
+from .shift_close import service as closing
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -113,3 +114,15 @@ def run(capacity: int | None = None) -> dict:
                       workstep("炉前交割",f"全部成分通过 {readiness['交割通过']} 炉",final+[item.evidence() for item in handover]+unlinked)],
             "readiness":readiness,"archive_replay":[item.evidence() for item in saved_trials],
             "audit_id":finishing.proof_signature({**config,"selected_cap":total_allowance},[part[1] for part in batches],final)}
+
+
+def close_shift(capacity, next_capacity, store_dir) -> dict:
+    config=loads((ROOT/"configs"/"release_shift.json").read_text(encoding="utf-8"))
+    effective=config["capacity"] if capacity is None else capacity
+    following=effective if next_capacity is None else next_capacity
+    if not 1<=following<=100:
+        raise ValueError("CORRECTION_LIMIT_RANGE")
+    result=run(capacity)
+    handover=[row for row in result["stages"][-1]["records"] if "应验项目" in row]
+    return closing.close_from_evidence(handover,next_capacity=following,store_dir=store_dir,
+                                       shift_key=result["audit_id"],day=config["day"])

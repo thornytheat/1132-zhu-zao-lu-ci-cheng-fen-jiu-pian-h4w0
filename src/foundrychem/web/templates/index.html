@@ -25,6 +25,8 @@
         <form id="scenario" class="scenario">
           <label for="capacity">炉次纠偏限量<input id="capacity" placeholder="输入额度" required type="number" min="1" max="100" step="1" inputmode="numeric"></label>
           <button id="submit" class="primary" type="submit" disabled>重算纠偏</button>
+          <label for="next-capacity">下一班额度<input id="next-capacity" placeholder="同本班" type="number" min="1" max="100" step="1" inputmode="numeric"></label>
+          <button class="quiet" id="close-shift" type="button" disabled>收班结转</button>
           <button class="quiet" id="export" type="button" disabled>导出</button>
         </form>
       </header>
@@ -44,6 +46,11 @@
           <div id="rows" class="table-scroll" tabindex="0" role="region" aria-label="炉次纠偏单"></div>
         </section>
       </div>
+      <section id="close-account" class="panel close" hidden aria-labelledby="close-heading">
+        <div class="panel-heading"><h2 id="close-heading" tabindex="-1">下一班开工账</h2><p id="close-summary"></p></div>
+        <dl class="kpis" id="close-metrics"></dl>
+        <div id="close-rows" class="table-scroll" tabindex="0" role="region" aria-label="开工账明细"></div>
+      </section>
       <footer class="statusbar">
         <span id="status" role="status">正在载入样例</span>
         <span>运行指纹 <code id="run-id">—</code> · <a href="/api/overview">运行数据</a></span>

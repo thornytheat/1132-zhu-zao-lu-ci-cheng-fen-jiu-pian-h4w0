@@ -1,6 +1,7 @@
 const byId = (id) => document.getElementById(id);
 const stageLinks = [...document.querySelectorAll('[data-stage]')];
 let active;
+let activeCapacity = null;
 let selection = null;
 let selectedRow = null;
 const formatter = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 3});
@@ -72,14 +73,14 @@ function renderTable(target, records, labels, select) {
     }
 }
 
-function renderMetrics(metrics) {
+function renderMetrics(target, metrics) {
     const entries = Array.isArray(metrics) ? metrics.map((item) => [item.label, item.value]) : Object.entries(metrics);
     const items = entries.map(([label, value]) => {
         const item = named('div', undefined, 'kpi');
         item.append(named('dt', label), named('dd', value));
         return item;
     });
-    byId('metrics').replaceChildren(...items);
+    target.replaceChildren(...items);
 }
 
 function renderRows() {
@@ -132,12 +133,33 @@ function render(snapshot) {
     if (typeof selection !== 'number') selection = snapshot.stages.length - 1;
     byId('run-id').textContent = snapshot.run_id;
     byId('export').disabled = false;
-    renderMetrics(snapshot.metrics);
+    byId('close-account').hidden = true;
+    renderMetrics(byId('metrics'), snapshot.metrics);
     renderRows();
     renderEvidence();
     const chart = byId('chart');
     chart.replaceChildren();
     drawProjectChart(chart, snapshot.series.filter(({value}) => Number.isFinite(value)).slice(0, 14), snapshot.stages);
+}
+
+const CLOSE_COLUMNS = {'炉次': '炉次', '处置': '处置', '本班预留': '本班预留', '本班已用': '本班已用',
+    '结转下班': '结转下班', '收班释放': '收班释放', '复验可用余量': '复验可用余量', '待验项目': '待验项目'};
+
+function renderAccount(account) {
+    const counts = account.counts || {};
+    renderMetrics(byId('close-metrics'), [
+        ['结转台架', account.carried_total],
+        ['收班释放', account.released_total],
+        ['本班已用', account.used_total],
+        ['下班新炉可用', account.free_for_new],
+        ['随炉结转炉次', counts['随炉结转'] ?? 0],
+        ['裁决释放炉次', counts['裁决释放'] ?? 0],
+    ]);
+    byId('close-summary').textContent = `第 ${account.day} 班收班，第 ${account.next_day} 班额度 ${account.next_capacity}，结转占用 ${account.carried_total}`;
+    renderTable(byId('close-rows'), account.heats, CLOSE_COLUMNS);
+    byId('close-account').hidden = false;
+    byId('close-account').scrollIntoView({block: 'nearest'});
+    byId('close-heading').focus({preventScroll: true});
 }
 
 async function getResult(url, options) {
@@ -174,7 +196,27 @@ byId('scenario').addEventListener('submit', async (event) => {
         render(await getResult('/api/scenario', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({capacity})
         }));
+        activeCapacity = capacity;
         announce('方案已更新');
+    } catch (error) {
+        announce(error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+});
+byId('close-shift').addEventListener('click', async () => {
+    if (!active) return;
+    const button = byId('close-shift');
+    const following = byId('next-capacity').valueAsNumber;
+    button.disabled = true;
+    announce('正在收班结账');
+    try {
+        const account = await getResult('/api/shift_close', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({capacity: activeCapacity, next_capacity: Number.isFinite(following) ? following : null})
+        });
+        renderAccount(account);
+        announce(`收班完成，开工账指纹 ${account.fingerprint.slice(0, 12)}`);
     } catch (error) {
         announce(error.message, true);
     } finally {
@@ -199,6 +241,7 @@ byId('print')?.addEventListener('click', () => window.print());
         render(await getResult('/api/overview'));
         announce('样例已就绪');
         byId('submit').disabled = false;
+        byId('close-shift').disabled = false;
     } catch (error) {
         announce(error.message, true);
     }

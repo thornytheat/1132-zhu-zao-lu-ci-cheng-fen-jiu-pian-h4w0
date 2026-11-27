@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import tempfile
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
@@ -10,7 +12,7 @@ from threading import Lock
 from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
 
-from .pipeline import run
+from .pipeline import run, close_shift
 
 MODULES = (('ladle_assays', '化验记录'), ('material_grade', '料批追踪'), ('chemistry_residuals', '残差识别'), ('alloy_tolerance', '风险分级'), ('charge_correction', '称料纠偏'), ('heat_release', '炉前交割'))
 application = Flask(__name__, static_folder="web/static", template_folder="web/templates")
@@ -41,6 +43,17 @@ def parse_capacity(value):
     if type(value) is not int or not 1 <= value <= 100:
         raise ValueError("请输入 1 到 100 之间的整数")
     return value
+
+
+CLOSE_ERRORS = {
+    "SHIFT_CLOSE_RECONCILE_FAILED": "结转、释放、已用与本班预留对账不平，收班未出账",
+    "SHIFT_CLOSE_LEDGER_CONFLICT": "收班台账与本班账目不匹配，收班未出账",
+}
+
+
+def state_dir():
+    raw = os.environ.get("FOUNDRYCHEM_STATE_DIR")
+    return Path(raw) if raw else Path(tempfile.gettempdir()) / "foundrychem-shift"
 
 
 @application.get("/")
@@ -81,6 +94,30 @@ def stage_evidence(module):
     except ValueError:
         return jsonify(code="INVALID_SCENARIO", message="请输入 1 到 100 之间的整数"), 400
     return jsonify(run_id=result["run_id"], **result["stages"][positions[module]])
+
+
+@application.post("/api/shift_close")
+def shift_close():
+    try:
+        body = request.get_json()
+        if not isinstance(body, dict) or not set(body) <= {"capacity", "next_capacity"}:
+            raise ValueError("请提交 capacity 与 next_capacity")
+        capacity = body.get("capacity")
+        following = body.get("next_capacity")
+        if capacity is not None:
+            capacity = parse_capacity(capacity)
+        if following is not None:
+            following = parse_capacity(following)
+    except (BadRequest, UnsupportedMediaType, ValueError):
+        return jsonify(code="INVALID_SCENARIO", message="请输入 1 到 100 之间的整数"), 400
+    try:
+        account = close_shift(capacity, following, state_dir())
+    except ValueError as exc:
+        message = CLOSE_ERRORS.get(str(exc))
+        if message is None:
+            raise
+        return jsonify(code=str(exc), message=message), 409
+    return jsonify(account)
 
 
 @application.errorhandler(RequestEntityTooLarge)
